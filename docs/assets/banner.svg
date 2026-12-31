@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="410" viewBox="0 0 1200 410" role="img" aria-label="Skydive Local — Your voice. Your Mac. Your control.">
+ <defs>
+  <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#091226"/><stop offset="1" stop-color="#0D254A"/></linearGradient>
+  <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#70CCFF"/><stop offset="1" stop-color="#416DFF"/></linearGradient>
+  <pattern id="grid" width="42" height="42" patternUnits="userSpaceOnUse"><path d="M42 0H0V42" fill="none" stroke="#73A3FF" stroke-opacity=".08"/></pattern>
+  <radialGradient id="glow"><stop stop-color="#326BFF" stop-opacity=".29"/><stop offset="1" stop-color="#326BFF" stop-opacity="0"/></radialGradient>
+ </defs>
+ <rect width="1200" height="410" rx="28" fill="url(#bg)"/>
+ <rect width="1200" height="410" rx="28" fill="url(#grid)"/>
+ <ellipse cx="1028" cy="202" rx="420" ry="300" fill="url(#glow)"/>
+ <g font-family="system-ui, -apple-system, sans-serif">
+  <rect x="67" y="53" width="210" height="31" rx="15" fill="#132F51" stroke="#376496"/>
+  <circle cx="87" cy="68" r="5" fill="#6EF5C0"/>
+  <text x="102" y="73" fill="#A9DBEC" font-size="13" font-weight="600" letter-spacing="1.2">MACOS · EXPERIMENTAL</text>
+  <text x="65" y="161" fill="#F4F8FF" font-size="67" font-weight="760" letter-spacing="-3">Skydive Local</text>
+  <text x="69" y="215" fill="#84B6FF" font-size="26" font-weight="510">Your voice. Your Mac. Your control.</text>
+  <text x="70" y="259" fill="#B3C6DE" font-size="19">A personal desktop assistant with local speech,</text>
+  <text x="70" y="288" fill="#B3C6DE" font-size="19">cursor guidance and optional ChatGPT intelligence.</text>
+  <g fill="#D1E4FF" font-size="13" font-weight="600" letter-spacing=".5">
+   <rect x="69" y="332" width="108" height="32" rx="6" fill="#1B365A"/><text x="83" y="353">VOICE FIRST</text>
+   <rect x="187" y="332" width="140" height="32" rx="6" fill="#1B365A"/><text x="201" y="353">LOCAL PREVIEW</text>
+   <rect x="337" y="332" width="145" height="32" rx="6" fill="#1B365A"/><text x="351" y="353">HUMAN CONTROL</text>
+  </g>
+  <g transform="translate(765 92)">
+   <rect width="352" height="230" rx="23" fill="#102039" stroke="#42648B" stroke-width="2"/>
+   <circle cx="21" cy="17" r="4" fill="#83A1C2"/><circle cx="35" cy="17" r="4" fill="#83A1C2"/><circle cx="49" cy="17" r="4" fill="#83A1C2"/>
+   <path d="M0 33H352" stroke="#315472"/>
+   <circle cx="176" cy="113" r="59" fill="#2B69FF" fill-opacity=".13" stroke="#4A7AFF" stroke-opacity=".4"/>
+   <g fill="url(#blue)"><rect x="128" y="96" width="11" height="32" rx="5"/><rect x="146" y="83" width="11" height="58" rx="5"/><rect x="164" y="67" width="12" height="90" rx="6"/><rect x="183" y="81" width="11" height="64" rx="5"/><rect x="201" y="98" width="11" height="29" rx="5"/></g>
+   <text x="176" y="189" font-size="15" text-anchor="middle" fill="#E1EEFF" font-weight="600">Speak. See. Interact.</text>
+   <path d="M252 131l35 16-15 5-7 18z" fill="#E4F2FF" stroke="#1C59DB" stroke-width="3"/>
+  </g>
+ </g>
+</svg>

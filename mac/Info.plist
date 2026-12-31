@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>local.skydive.mac</string>
+  <key>CFBundleDisplayName</key><string>Skydive Local</string>
+  <key>CFBundleName</key><string>Skydive Local</string>
+  <key>CFBundleExecutable</key><string>SkydiveLocal</string>
+  <key>CFBundleIconFile</key><string>Skydive.icns</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleShortVersionString</key><string>6.0</string>
+  <key>CFBundleVersion</key><string>2</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key><true/>
+  </dict>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Save the notes you choose to export as new text files in Downloads.</string>
+  <key>NSMicrophoneUsageDescription</key><string>Listen for spoken commands and questions while Live voice is on. Use Stop Skydive to end the session.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>Turn your speech into editable text. Apple may process audio when on-device recognition is unavailable.</string>
+  <key>NSScreenCaptureUsageDescription</key><string>Preview your main display and choose when to share frames with ChatGPT.</string>
+</dict>
+</plist>

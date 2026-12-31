@@ -1,0 +1,4 @@
+Voice recognition powered locally by Vosk, Alpha Cephei Inc. Apache License 2.0.
+Vosk API 0.3.44 from https://pypi.org/project/vosk/0.3.44/ (macOS universal2).
+The supplied native library is renamed from libvosk.dyld and locally signed for this installation.
+English model vosk-model-small-en-us-0.15 from https://alphacephei.com/vosk/models/
