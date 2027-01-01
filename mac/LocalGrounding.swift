@@ -81,7 +81,9 @@ enum LocalGrounding {
               image.width <= 4096, image.height <= 4096,
               image.width * image.height <= 10_000_000 else { return nil }
         let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .fast
+        // Intel macOS Vision fast mode can emit low confidence for even clear text.
+        // Keep the selector conservative and give the more accurate model a bounded opportunity.
+        request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
         request.recognitionLanguages = ["en-US"]
         request.minimumTextHeight = 0.01

@@ -29,3 +29,17 @@ Run the existing type-check, unit tests and production bundle plus the new focus
 - Cloud type check and 64 automated tests passed, including the original 50 tests, mock screen-target requests, origin/consent checks, cancellation and static native guardrails.
 - A mocked browser smoke harness is provided in `tests/visual-assist-browser-smoke.mjs`. It was not executed on this cloud because the Chromium executable was unavailable.
 - Native compilation, macOS Screen Recording, microphone recognition and cursor movement are separate gates. This branch is a source preview until those are verified.
+
+## Intel Mac native validation
+
+- Exact preview commit `660d8c4bbb657766b0b26f3278e9929cc625c988` compiled and linked as an x86_64 Mach-O executable on macOS 14 with Apple Swift 6.0.3 in Swift 5 mode. The native app was not replaced or launched during this check.
+- The 15 pure native-grounding selector cases passed.
+- The initial Vision `.fast` mode recognized synthetic text but returned confidence 0.50 for SEARCH and 0.30 for OPTIONS, so the conservative selector correctly refused. Switching to `.accurate` gave SEARCH confidence 1.0 in that fixture. Three actual Vision cases (unique, duplicate, absent) passed on an offscreen synthetic image, with the unique request taking approximately 2.39 seconds. The optional OCR timebox was adjusted to 3.5 seconds; after timeout the code still falls back to Codex. This is not a benchmark of live UI or overall speech-to-cursor latency.
+- Reproduce native synthetic recognition (no screen permissions needed):
+
+  ```bash
+  bash mac/compiler.sh -framework Vision -framework CoreText mac/LocalGrounding.swift mac/tests/SyntheticVisionTests.swift -o /tmp/skydive-vision-test
+  /tmp/skydive-vision-test
+  ```
+
+- Live Screen Recording, microphone and actual pointer movement still require supervised Mac validation.

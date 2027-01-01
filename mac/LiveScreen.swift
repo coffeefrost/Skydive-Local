@@ -250,7 +250,7 @@ private final class FrameSink: NSObject, SCStreamOutput, SCStreamDelegate {
         reservation = ticket
         result["token"] = ticket.token
 
-        // Fast optional OCR for exact, unique visible text. It sees only this
+        // Optional conservative OCR for exact, unique visible text. It sees only this
         // authorized JPEG and the target parsed by the native mic handler.
         // Timeout/ambiguity produces the same token + image for Codex fallback.
         // Only one worker is permitted; slow abandoned work cannot queue up.
@@ -260,7 +260,7 @@ private final class FrameSink: NSObject, SCStreamOutput, SCStreamDelegate {
         let jpeg = image.jpeg
         groundingJob = job
         pendingSnapshot = PendingSnapshot(token:ticketID,label:label,result:result,reply:reply)
-        DispatchQueue.main.asyncAfter(deadline:.now()+1.25) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline:.now()+3.5) { [weak self] in
             self?.completeSnapshot(ticketID,point:nil)
         }
         groundingQueue.async { [weak self] in
