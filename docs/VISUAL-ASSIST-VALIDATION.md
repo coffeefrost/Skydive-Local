@@ -43,3 +43,5 @@ Run the existing type-check, unit tests and production bundle plus the new focus
   ```
 
 - Live Screen Recording, microphone and actual pointer movement still require supervised Mac validation.
+
+**Final preview packaging:** source commit `97430c538ad5469f42583111dee08f6e1c8b6f2d` compiled and linked again on Intel macOS 14. Its production web bundle and native runtime modules were packaged into a separate locally ad-hoc-signed Intel preview app. Deep signature verification and ZIP integrity passed; the packaged loopback served the new Live Assist assets and a mocked connection status. This package is not notarized and was not launched or granted permissions. The existing app was not replaced. A separate supervised test is still needed for live microphone, screen capture, actual Codex vision output and cursor accuracy.
