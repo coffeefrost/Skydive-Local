@@ -23,7 +23,14 @@ test('native point entry remains one-shot and uses a validated live visual reser
  assert.match(request,/live\.snapshot\(/);
  assert.doesNotMatch(point,/pointer\.handle\(/);
  const consume=section(screen,'func consumePoint(','func pointStillValid(');
- assert.ok(consume.indexOf('reservation = nil')<consume.indexOf('ticket.token'),'reservation consumed even before validation');
+ const tokenGuard=consume.indexOf('body["token"] as? String == ticket.token');
+ const clear=consume.indexOf('reservation = nil');
+ assert.ok(tokenGuard>=0&&tokenGuard<clear&&clear<consume.indexOf('guard Set(body.keys)'), 'matching reservation consumed before payload checks; stale token cannot evict');
+ assert.match(consume.slice(0,clear),/body\["session"\] as\? String == voiceID, voiceID == ticket\.voiceID/);
+ assert.doesNotMatch(point,/clearPoint\(\)/,'a stale livePoint rejection cannot globally revoke a newer request');
+ const cancelEntry=section(main,'case "livePointCancel":','case "dictate"');
+ assert.match(cancelEntry,/if let token = body\["token"\] as\? String \{live\.cancelPoint\(token:token\)\}/);
+ assert.match(cancelEntry,/else if body\["token"\] == nil \{clearPoint\(\)\}/);
  for(const check of ['ticket.captureID == session','ticket.display == Display()','AXIsProcessTrusted()','CGPreflightScreenCaptureAccess()','ticket.frontPID','unchanged(','visibleTarget('])
   assert.ok(consume.includes(check),check);
 });

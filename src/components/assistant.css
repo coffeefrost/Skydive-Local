@@ -118,6 +118,7 @@ i.is-online{background:#10a779;box-shadow:0 0 0 4px #daf5ee}
 .voice-line button{flex:none;padding:6px;color:#516681;border-radius:8px}
 .voice-line button:hover{background:#e8eef8}
 .voice-panel>p{margin-top:5px;line-height:1.35;font-size:12px}
+.voice-panel .voice-warning{color:#973f1a;background:#fff4eb;border-radius:7px;padding:6px 8px;margin-top:6px}
 .voice-panel .sky-link{margin-top:7px;white-space:normal;text-align:left}
 .voice-examples{width:min(90%,680px);margin:0 auto 12px;color:var(--muted);font-size:13px;line-height:1.5}
 .voice-examples strong{color:var(--ink)}

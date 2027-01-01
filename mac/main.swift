@@ -100,6 +100,8 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
             replyHandler(["ok":true],nil)
         case "accessibility":
             replyHandler(["ready":pointer.hasAccess(true)],nil)
+        case "accessibilityStatus":
+            replyHandler(["ready":pointer.hasAccess(false)],nil)
         case "liveStart","liveStop","liveFrame":
             if op != "liveFrame" {clearPoint()}
             if op == "liveStop" {screenActive=false;updateButton()}
@@ -119,13 +121,14 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
             live.snapshot(voiceID:voiceID,pointLabel:label,reply:replyHandler)
         case "livePoint":
             guard screenActive, live.running, voice.running, body["session"] as? String == voiceID else {
-                clearPoint();replyHandler(nil,"Live voice or screen sharing stopped.");return
+                replyHandler(nil,"Live voice or screen sharing stopped.");return
             }
             guard pointer.hasAccess(false) else {
-                clearPoint();replyHandler(nil,"Enable mouse control for Skydive Local in System Settings → Privacy & Security → Accessibility, then repeat your point request.");return
+                if let token = body["token"] as? String {live.cancelPoint(token:token)}
+                replyHandler(nil,"Enable mouse control for Skydive Local in System Settings → Privacy & Security → Accessibility, then repeat your point request.");return
             }
             guard let target = live.consumePoint(body,voiceID:voiceID) else {
-                clearPoint();replyHandler(nil,"The target changed, is covered by a window, or expired. Say your point request again.");return
+                replyHandler(nil,"The target changed, is covered by a window, or expired. Say your point request again.");return
             }
             let expectedVoice = voiceID
             pointer.visualPoint(target.point,bounds:target.bounds,validate:{ [weak self] in
@@ -133,7 +136,8 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
                 return self.live.pointStillValid(target)
             },reply:replyHandler)
         case "livePointCancel":
-            clearPoint()
+            if let token = body["token"] as? String {live.cancelPoint(token:token)}
+            else if body["token"] == nil {clearPoint()}
             replyHandler(["ok":true],nil)
         case "dictate","endDictation","cancelDictation":dictation.handle(body,reply:replyHandler)
         case "liveTarget":

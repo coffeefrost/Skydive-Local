@@ -30,3 +30,10 @@ or interaction. Those results were for the earlier standalone research module; t
 ## Integration contract
 
 AX lookup has a 0.65-second stage budget within the existing 3.5-second total local timebox. An unsuccessful or ambiguous lookup falls back to OCR and then (only if connected and explicitly requested) Codex. It reads eligible labels locally, never input values, and never clicks or types. The same native voice session, frame reservation, display and visible-window checks are required for all point paths. The app must be focused on an ordinary target app for AX lookup; if Skydive is focused, the local OCR or Codex routes may still be available. No actual AX latency or live accuracy is claimed.
+
+Cold OCR was measured at 18.068 seconds on a synthetic Intel Mac case.
+The refined candidate therefore uses independent AX and OCR lanes, at most
+one active worker per lane, with the same 3.5-second shared deadline. A busy
+or abandoned lane cannot queue unlimited work or block the other lane.
+Cloud source checks and mocked orchestration passed; live native timing
+still needs a supervised test.

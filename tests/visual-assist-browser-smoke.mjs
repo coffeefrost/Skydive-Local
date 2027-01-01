@@ -43,7 +43,10 @@ try{
     case 'voiceStop':window.__session='';return {ok:true};
     case 'liveStart':return {ok:true};
     case 'liveFrame':return body.sequence===1?{sequence:1}:{sequence:1,image};
-    case 'liveSnapshot':return window.__lastPhrase?.includes('local label')?{image,token:'local-ocr-token',app:'Synthetic',localPoint:{x:.3,y:.7,label:'local label'}}:{image,token:'test-one-use-token',app:'Synthetic'};
+    case 'liveSnapshot':{
+      const source=window.__lastPhrase?.includes('local ax label')?'ax':window.__lastPhrase?.includes('local ocr label')?'ocr':null;
+      return source?{image,token:'local-'+source+'-token',app:'Synthetic',localPoint:{x:.3,y:.7,label:'local '+source+' label',source}}:{image,token:'test-one-use-token',app:'Synthetic'};
+    }
     case 'liveTarget':return {app:'Synthetic',token:'review-only-token'};
     case 'livePoint':return {message:'Mock moved. No click.'};
     case 'accessibility':return {ready:true};
@@ -69,39 +72,45 @@ try{
  await page.getByText('Ordinary answer.',{exact:true}).waitFor();
  assert.equal(requested.length,1);
  assert.equal(requested[0].image,undefined,'ordinary question sent a screenshot');
- await say('point to local label');
- await page.waitForFunction(()=>window.__calls.filter(c=>c.op==='livePoint').length===1);
- await page.getByText('Pointed to local label using local screen recognition.',{exact:true}).waitFor();
- assert.equal(requested.length,1,'exact local OCR target should not call Codex');
- assert.equal(await page.evaluate(()=>window.__calls.find(c=>c.op==='livePoint').token),'local-ocr-token');
+ await say('click the Search box');
+ await page.getByText(/Say “point to the Search box”/).waitFor();
+ assert.equal(requested.length,1,'named click must not call Codex');
+ assert.equal(await page.evaluate(()=>window.__calls.filter(c=>c.op==='livePoint').length),0);
+ for (const [index,source,method] of [[1,'ax','Mac accessibility'],[2,'ocr','local screen text recognition']]){
+   await say('point to local '+source+' label');
+   await page.waitForFunction(index=>window.__calls.filter(c=>c.op==='livePoint').length===index,index);
+   await page.getByText('Pointed to local '+source+' label using '+method+'.',{exact:true}).waitFor();
+   assert.equal(requested.length,1,'exact local '+source+' target should not call Codex');
+   assert.equal(await page.evaluate(index=>window.__calls.filter(c=>c.op==='livePoint')[index-1].token,index),'local-'+source+'-token');
+ }
  await say('point to Search');
- await page.waitForFunction(()=>window.__calls.filter(c=>c.op==='livePoint').length===2);
+ await page.waitForFunction(()=>window.__calls.filter(c=>c.op==='livePoint').length===3);
  const point=await page.evaluate(()=>window.__calls.filter(c=>c.op==='livePoint'));
- assert.equal(point.length,2);
- assert.deepEqual({token:point[1].token,kind:point[1].kind,x:point[1].x,y:point[1].y},{token:'test-one-use-token',kind:'point',x:.4,y:.2});
+ assert.equal(point.length,3);
+ assert.deepEqual({token:point[2].token,kind:point[2].kind,x:point[2].x,y:point[2].y},{token:'test-one-use-token',kind:'point',x:.4,y:.2});
  const pointBody=requested.find(r=>r.mode==='point');
  assert.equal(pointBody.image,image);assert.equal(pointBody.screenConsent,true);assert.deepEqual(pointBody.history,[]);
  await page.waitForFunction(()=>!document.querySelector('button[aria-label="Stop response"]'));
  await say('point to nonexistent target');
- await page.getByText('No clear target.',{exact:true}).waitFor();
+ await page.getByText(/Cursor not moved.*No clear target/).waitFor();
  await say('point to click-shaped target');
  for(let i=0;i<70&&!requested.some(r=>r.prompt==='point to click-shaped target');i++)await page.waitForTimeout(50);
  assert.ok(requested.some(r=>r.prompt==='point to click-shaped target'));
  await page.waitForFunction(()=>!document.querySelector('button[aria-label="Stop response"]'));
  await page.waitForTimeout(200);
- assert.equal(await page.evaluate(()=>window.__calls.filter(c=>c.op==='livePoint').length),2);
+ assert.equal(await page.evaluate(()=>window.__calls.filter(c=>c.op==='livePoint').length),3);
  await say('point to slow target');
  for(let i=0;i<70&&!releaseSlow;i++)await page.waitForTimeout(50);
  assert.ok(releaseSlow,'mock inference did not start');
  await page.getByRole('button',{name:'Stop',exact:true}).click();
  releaseSlow();
  await page.waitForTimeout(300);
- assert.equal(await page.evaluate(()=>window.__calls.filter(c=>c.op==='livePoint').length),2);
+ assert.equal(await page.evaluate(()=>window.__calls.filter(c=>c.op==='livePoint').length),3);
  const ops=await page.evaluate(()=>window.__calls.map(c=>c.op));
  assert.ok(ops.includes('liveStop')&&ops.includes('voiceStop')&&ops.includes('livePointCancel'));
  assert.ok(!ops.includes('voicePointer'),'mock point path invoked legacy pointer commands');
  assert.deepEqual(errors,[]);
- console.log('PASS: mocked one-button start, zero unsolicited uploads, no ordinary-query frame, local OCR without Codex, one visual fallback point, unsafe/unclear refusal, stop cancellation. No real screen or OS input.');
+ console.log('PASS: mocked one-button start, zero unsolicited uploads, no ordinary-query frame, named click guidance without input, AX/OCR without Codex, one visual fallback point, unsafe/unclear refusal, stop cancellation. No real screen or OS input.');
 }finally{
  if(browser)await browser.close();
  releaseSlow?.();

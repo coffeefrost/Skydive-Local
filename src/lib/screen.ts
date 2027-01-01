@@ -33,7 +33,7 @@ export async function startLive(preview:HTMLImageElement, error:(s:string)=>void
       video.srcObject=stream;
       await video.play();
     }
-    const began=Date.now();
+    let missingSince=Date.now();
     async function next(){
       if(stopped)return;
       try {
@@ -41,7 +41,11 @@ export async function startLive(preview:HTMLImageElement, error:(s:string)=>void
         if(native){
           const data=await mac('liveFrame',{sequence});
           sequence=data.sequence;
-          image=data.image;
+          if(data.available===false){
+            // The native stream lost its valid frame (e.g. blank/suspended).
+            // Clear the thumbnail and cached JPEG, never reuse it for Send.
+            latest='';preview.removeAttribute('src');sequence=-1;
+          }else image=data.image;
         }else if(video?.videoWidth){
           const scale=Math.min(1600/video.videoWidth,1);
           canvas.width=video.videoWidth*scale;
@@ -50,10 +54,13 @@ export async function startLive(preview:HTMLImageElement, error:(s:string)=>void
           image=canvas.toDataURL('image/jpeg',.83);
         }
         if(stopped)return;
-        if(image)preview.src=latest=image;
-        if(!latest && Date.now()-began>10000)throw new Error('No screen frames received. Check Screen Recording access and try again.');
+        if(image){preview.src=latest=image;missingSince=0}
+        if(!latest){
+          if(!missingSince)missingSince=Date.now();
+          if(Date.now()-missingSince>10000)throw new Error('No current screen frames received. Check Screen Recording access and try again.');
+        }
         timer=window.setTimeout(next,80);
-      }catch(e){abort((e as Error).message)}
+      }catch(e){abort(e instanceof Error?e.message:typeof e==='string'&&e.trim()?e:'Screen preview stopped. Check Screen Recording access and try again.')}
     }
     void next();
     return {stop,frame:()=>latest};

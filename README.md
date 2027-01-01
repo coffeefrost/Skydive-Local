@@ -16,7 +16,7 @@
 
 | Feature | What it does |
 | --- | --- |
-| **Live Assist (preview)** | One start/stop control for local voice and local screen preview. Say “point to the search box” to request screen-aware cursor movement without a grid. |
+| **Live Assist (preview)** | One start/stop control for local voice and local screen preview. Say “point to the search box” to request screen-aware cursor movement without a grid. Exact local targets can work without a Codex connection. |
 | **Live voice** | Continuous English speech recognition via Vosk, with short spoken responses on macOS. |
 | **Cursor control** | Local spoken movement, clicking and scrolling; the optional grid is not required for semantic pointing. AI-guided clicks and typing require review. |
 | **Live screen** | Local main-display preview using ScreenCaptureKit; opt in to send a selected frame with a question. |
@@ -32,7 +32,9 @@ flowchart LR
     V --> R{Recognized local command?}
     R -->|Yes| M[Native macOS action]
     R -->|Question| A[Optional ChatGPT via Codex]
-    S[Local screen preview] -->|Explicit visual point| T{Unique local text target?}
+    S[Local screen preview] -->|Explicit visual point| X{Unique focused accessibility label?}
+    X -->|Yes| P
+    X -->|No| T{Unique local OCR label?}
     T -->|Yes| P
     T -->|No, explicitly requested frame| A
     A --> G[Answer / grounded point]
@@ -66,7 +68,7 @@ The dependency script downloads and verifies the exact Vosk 0.3.44 macOS univers
 
 1. Open the built app and choose **ChatGPT** if you have signed into the local Codex client.
 2. Select **Live Assist**. Grant microphone, Screen Recording and Accessibility permissions only if you intend to use them. If macOS asks for a restart, quit and reopen the app.
-3. Bring a benign app into view and say “point to the search box.” A unique matching visible text label may be located locally, without model usage; otherwise the request can use Codex. The target must be clear and current. Say “stop listening” to stop.
+3. Bring a benign app into view and say “point to the search box.” The new candidate first tries a unique visible accessibility label in the focused app, then local OCR; both are bounded and run without model usage. If neither can ground a target and Codex is connected, an explicit visual request can use one current screen frame. The target must be clear and current. Say “stop listening” to stop.
 4. Choose **Local** for deterministic shortcuts without account usage.
 
 This is an experimental, per-request visual control loop. It is not an always-on model video stream or a verified replacement for the official product. Model-backed pointing can be slow and may refuse ambiguous or changing screens.
@@ -92,7 +94,7 @@ Click/scroll/text actions require macOS Accessibility permission. Live voice and
 
 ## Status and roadmap
 
-The previous base version compiled on Intel macOS, passed static type checking and production bundling, and connected to Codex. This preview adds a separate grid-free visual point path and native freshness checks. See [Visual Assist validation](docs/VISUAL-ASSIST-VALIDATION.md) for the acceptance gates. The updated path needs live device testing before claiming real-world parity.
+The previous base version compiled on Intel macOS, passed static type checking and production bundling, and connected to Codex. This preview adds a separate grid-free visual point path and native freshness checks. See [Visual Assist validation](docs/VISUAL-ASSIST-VALIDATION.md) for the acceptance gates. The accessibility-first candidate still needs supervised live device testing before claiming real-world parity. A [safe offline test desk](docs/fixtures/visual-assist-targets.html) and [test instructions](docs/fixtures/README.md) are provided for that validation.
 
 - [x] Standalone native app and loopback service
 - [x] Local voice decoding, cursor commands and interactive guidance code

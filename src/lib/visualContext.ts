@@ -1,4 +1,39 @@
 import {pointIntent} from '../../server/point-intent.mjs';
+import {spoken} from './voice';
+
+type NamedClick={command:'click'|'double click'|'right click',target:string,safe:boolean};
+function parseNamedClick(raw:string):NamedClick|undefined {
+  if(raw.length>512||/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(raw))return;
+  if(spoken(raw,[]).op==='pointer')return;
+  const text=raw.trim().replace(/^(?:hey\s+)?sky\s*dive(?:\s*[,!:])?\s+/i,'')
+    .replace(/^(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?/i,'')
+    .replace(/[.!?]+$/,'').replace(/\s+please$/i,'').trim();
+  const match=text.match(/^(?:(double|right|left)\s+)?click\s+(?:on\s+)?(.+)$/i);
+  if(!match)return;
+  const target=match[2].trim();
+  // Bare current-position commands and the legacy numeric grid remain in the
+  // existing deterministic local parser; never reclassify them as vision.
+  if(!target||/^(?:here|there|now|it|the mouse|the cursor|the pointer|(?:number |cell )?\d{1,4})$/i.test(target))return;
+  const command=match[1]?.toLowerCase()==='double'?'double click':match[1]?.toLowerCase()==='right'?'right click':'click';
+  const compound=/[;\u2022]|\b(?:and then|then)\b|\band\s+(?:click|type|scroll|open|delete|submit|send|enter|press)\b/i;
+  const sensitive=/\b(?:delete|erase|remove|empty trash|purchase|buy|checkout|pay|transfer|send|submit|publish|sign in|log in|password|allow|approve|confirm|install|disable|unsubscribe|grant|permission|security|authorize|reset|agree|accept|cancel subscription|close account|save)\b/i;
+  const phrase='point to '+target;
+  return {command,target,safe:target.length<=120&&!compound.test(target)&&!sensitive.test(target)&&pointIntent(phrase)};
+}
+
+// Convert a single named click to a *spoken suggestion*, never to a native
+// operation. The user must issue a new point request and a separate explicit
+// current-position click. Consequential or compound requests are review-only.
+export function namedClickPointPhrase(raw:string):string|undefined {
+  const intent=parseNamedClick(raw);
+  return intent?.safe?'point to '+intent.target:undefined;
+}
+export function namedClickGuidance(raw:string):string|undefined {
+  const intent=parseNamedClick(raw);
+  if(!intent)return;
+  if(!intent.safe)return 'That action needs review. Check the target and choose the action yourself on the screen.';
+  return 'Say “point to '+intent.target+'”, then say “'+intent.command+'” if the cursor is correct.';
+}
 
 // Live Assist is an opt-in local preview, not permission to send a desktop
 // alongside unrelated conversation. Use one frame only for an explicit visual

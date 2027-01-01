@@ -43,3 +43,53 @@ Run the existing type-check, unit tests and production bundle plus the new focus
   ```
 
 - Live Screen Recording, microphone and actual pointer movement still require supervised Mac validation.
+
+## Next candidate: local AX-first validation
+
+Native source checkpoint `581d479191dae03e1f3d9bf2f4dbe73fed109769`
+compiled and linked on Intel macOS 14. The hardened AX selection tests passed
+all 23 geometry, uniqueness and label-policy fixtures. These are not evidence
+of real AX window lookup or permission success.
+
+Offscreen Vision test on the same Intel Mac, using five synthetic images only:
+
+| Case | Image | Recognition time | Result |
+|---|---:|---:|---|
+| Unique, first cold request | 1000×600 | 18.068 s | Found |
+| Unique, warm | 1600×900 | 1.293 s | Found |
+| Duplicate | 1600×900 | 1.277 s | Refused |
+| Absent | 1600×900 | 1.290 s | Refused |
+| Unique, repeat | 1600×900 | 1.567 s | Found |
+
+5/5 expected outcomes; median 1.293 s, maximum 18.068 s. This demonstrates
+why an accurate on-device OCR recognizer cannot be assumed to be instant,
+particularly on cold start. The application still uses the 3.5-second
+local deadline and may start Codex fallback rather than waiting for cold OCR.
+No real screen was captured or transmitted for these tests.
+
+Reproduce the synthetic run:
+
+```bash
+bash mac/compiler.sh -framework Vision -framework CoreText mac/LocalGrounding.swift mac/tests/SyntheticGroundingBenchmark.swift -o /tmp/skydive-vision-bench
+/tmp/skydive-vision-bench
+```
+
+For live acceptance with the explicitly authorized user, use the separate
+[offline test desk](fixtures/visual-assist-targets.html).
+
+The refined candidate addresses the measured cold OCR issue with independent
+bounded AX and OCR workers (at most one in-flight job per stage). A busy
+stage is skipped rather than queueing obsolete work; a late completion
+releases only its own worker slot and cannot move or cancel a newer target.
+The outer local deadline remains 3.5 seconds. Exact token-specific cancellation
+is used when a request returns no point, and stale-token rejection preserves
+newer reservations. This is verified through source architecture tests and
+mocked request orchestration, not a real concurrent native latency benchmark.
+
+Final cloud validation: TypeScript passed, 83/83 automated tests passed,
+production web build passed. The 83 tests include injected tests of the
+actual point orchestration used by the React assistant, covering offline
+local matches, single consented frame fallback, stale or invalid responses,
+stop at async boundaries, and token-specific cancellation. The optional
+Chromium browser harness remains unexecuted; no native screen or microphone
+was started during these checks.

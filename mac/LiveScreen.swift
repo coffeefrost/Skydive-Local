@@ -122,8 +122,9 @@ private final class FrameSink: NSObject, SCStreamOutput, SCStreamDelegate {
         lock.lock()
         defer {lock.unlock()}
         if failed {return nil}
-        var result:[String:Any] = ["sequence":sequence]
-        if previous != sequence, let latest {result["image"] = latest.jpeg}
+        let available = latest != nil && ProcessInfo.processInfo.systemUptime - lastSignal <= 2.5
+        var result:[String:Any] = ["sequence":sequence,"available":available]
+        if available, previous != sequence, let latest {result["image"] = latest.jpeg}
         return result
     }
 
@@ -191,9 +192,14 @@ private final class FrameSink: NSObject, SCStreamOutput, SCStreamDelegate {
         let reply: (Any?,String?) -> Void
     }
     private var pendingSnapshot: PendingSnapshot?
-    private var groundingJob: UUID?
+    // Independent lanes: a cold OCR or stalled AX IPC must not block the
+    // other resolver on a later spoken request. Each lane has at most ONE
+    // work item until the synchronous framework call actually returns.
+    private var axJob: UUID?
+    private var ocrJob: UUID?
     private var groundingAttempt: GroundingAttempt?
-    private let groundingQueue = DispatchQueue(label:"local.skydive.grounding",qos:.userInitiated)
+    private let axQueue = DispatchQueue(label:"local.skydive.ax-grounding",qos:.userInitiated)
+    private let ocrQueue = DispatchQueue(label:"local.skydive.ocr-grounding",qos:.userInitiated)
     private var watchdog: Timer?
     private var lastPoll = ProcessInfo.processInfo.systemUptime
     private var began = ProcessInfo.processInfo.systemUptime
@@ -207,9 +213,17 @@ private final class FrameSink: NSObject, SCStreamOutput, SCStreamDelegate {
     func cancelPoint() {
         reservation = nil
         groundingAttempt?.cancel()
+        groundingAttempt = nil
         let pending = pendingSnapshot
         pendingSnapshot = nil
         pending?.reply(nil,"Point cancelled. No click was sent.")
+    }
+
+    // A late completion from an old UI request must not cancel a fresh
+    // spoken arm or reservation. Global stop/new speech still uses cancelPoint().
+    func cancelPoint(token: String) {
+        guard reservation?.token == token else {return}
+        cancelPoint()
     }
 
     func stop(_ reason: String? = nil) {
@@ -279,49 +293,79 @@ private final class FrameSink: NSObject, SCStreamOutput, SCStreamDelegate {
         // OCR then sees only this authorized JPEG and the same native speech
         // label. Ambiguity or timeout returns the original token + image for
         // Codex fallback. The outer deadline includes both stages, not each.
-        // Only one worker is permitted; slow abandoned work cannot queue up.
-        guard groundingJob == nil, image.jpeg.utf8.count <= 4_500_000 else {reply(result,nil);return}
-        let job = UUID()
         let ticketID = ticket.token
         let jpeg = image.jpeg
         let foreground = NSRunningApplication(processIdentifier:front)
         let canUseAX = front != own && AXIsProcessTrusted() && foreground?.activationPolicy == .regular
             && foreground?.isHidden == false && foreground?.isTerminated == false
+        guard (canUseAX && axJob == nil) || (ocrJob == nil && jpeg.utf8.count <= 4_500_000)
+        else {reply(result,nil);return}
         let displayID = display.id, displayBounds = display.bounds
         let attempt = GroundingAttempt()
-        groundingJob = job
         groundingAttempt = attempt
         pendingSnapshot = PendingSnapshot(token:ticketID,label:label,result:result,reply:reply)
         DispatchQueue.main.asyncAfter(deadline:.now()+3.5) { [weak self] in
             attempt.cancel()
             self?.completeSnapshot(ticketID,match:nil)
         }
-        groundingQueue.async { [weak self] in
-            var match: GroundingMatch?
-            let axBudget = min(0.65,attempt.remaining())
-            if canUseAX, axBudget > 0,
-               let point = AccessibleGrounding.find(target:label,pid:front,displayID:displayID,
-                    displayBounds:displayBounds,maxDuration:axBudget),
-               attempt.remaining() > 0 {
-                match = GroundingMatch(point:point,source:"ax")
+        if canUseAX, axJob == nil {
+            let job = UUID()
+            axJob = job
+            axQueue.async { [weak self] in
+                var match: GroundingMatch?
+                let axBudget = min(0.65,attempt.remaining())
+                if axBudget > 0,
+                   let point = AccessibleGrounding.find(target:label,pid:front,displayID:displayID,
+                        displayBounds:displayBounds,maxDuration:axBudget),
+                   attempt.remaining() > 0 {
+                    match = GroundingMatch(point:point,source:"ax")
+                }
+                let detection = match
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.axJob == job else {return}
+                    // Always release this lane, even for an abandoned request.
+                    self.axJob = nil
+                    // Never start OCR or return a result for an obsolete token.
+                    guard self.pendingSnapshot?.token == ticketID, self.groundingAttempt === attempt,
+                          attempt.remaining() > 0 else {return}
+                    if let detection {self.completeSnapshot(ticketID,match:detection)}
+                    else {self.startOCR(ticketID,label:label,jpeg:jpeg,attempt:attempt)}
+                }
             }
-            // Do not start a second expensive call for an abandoned/timed out
-            // request. A synchronous Vision call already in progress can only
-            // finish; it cannot move the cursor or delay another fallback.
-            if match == nil, attempt.remaining() >= 0.3,
+        } else {
+            // AX busy or ineligible: use OCR only if its independent lane is free.
+            startOCR(ticketID,label:label,jpeg:jpeg,attempt:attempt)
+        }
+    }
+
+    private func startOCR(_ token: String, label: String, jpeg: String, attempt: GroundingAttempt) {
+        guard pendingSnapshot?.token == token, groundingAttempt === attempt else {return}
+        guard ocrJob == nil, attempt.remaining() >= 0.3, jpeg.utf8.count <= 4_500_000 else {
+            completeSnapshot(token,match:nil);return
+        }
+        let job = UUID()
+        ocrJob = job
+        ocrQueue.async { [weak self] in
+            var match: GroundingMatch?
+            // A stopped request cannot start another expensive framework call.
+            // A Vision call already underway cannot be interrupted, but only
+            // occupies this lane, never a later AX request or its fallback.
+            if attempt.remaining() >= 0.3,
                let data = Data(base64Encoded:String(jpeg.dropFirst("data:image/jpeg;base64,".count))),
                let source = CGImageSourceCreateWithData(data as CFData,nil),
                let cgImage = CGImageSourceCreateImageAtIndex(source,0,nil),
+               attempt.remaining() > 0,
                let point = LocalGrounding.find(target:label,in:cgImage),
                attempt.remaining() > 0 {
                 match = GroundingMatch(point:point,source:"ocr")
             }
             let detection = match
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.groundingJob == job else {return}
-                self.groundingJob = nil
-                self.groundingAttempt = nil
-                self.completeSnapshot(ticketID,match:detection)
+                guard let self, self.ocrJob == job else {return}
+                self.ocrJob = nil
+                guard self.pendingSnapshot?.token == token, self.groundingAttempt === attempt,
+                      attempt.remaining() > 0 else {return}
+                self.completeSnapshot(token,match:detection)
             }
         }
     }
@@ -329,6 +373,8 @@ private final class FrameSink: NSObject, SCStreamOutput, SCStreamDelegate {
     private func completeSnapshot(_ token: String, match: GroundingMatch?) {
         guard let pending = pendingSnapshot, pending.token == token else {return}
         pendingSnapshot = nil
+        groundingAttempt?.cancel()
+        groundingAttempt = nil
         guard let ticket = reservation, ticket.token == token, running,
               ticket.captureID == session, ticket.display == Display(),
               CGPreflightScreenCaptureAccess(),
@@ -381,14 +427,14 @@ private final class FrameSink: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     func consumePoint(_ body: [String:Any], voiceID: String) -> PointTarget? {
-        // Consume even rejected attempts: a stale token must never be reusable.
-        guard let ticket = reservation else {return nil}
+        // Consume every attempt with the matching one-use token before any
+        // further validation. An unrelated/old token cannot evict a newer one.
+        guard let ticket = reservation, body["token"] as? String == ticket.token,
+              body["session"] as? String == voiceID, voiceID == ticket.voiceID else {return nil}
         reservation = nil
         let keys: Set<String> = ["op","token","session","x","y","kind"]
         guard Set(body.keys).isSubset(of:keys),
               body["kind"] == nil || (body["kind"] as? String) == "point",
-              body["token"] as? String == ticket.token,
-              body["session"] as? String == voiceID, voiceID == ticket.voiceID,
               running, ticket.captureID == session, ticket.display == Display(),
               ProcessInfo.processInfo.systemUptime - ticket.time <= 45,
               CGPreflightScreenCaptureAccess(), AXIsProcessTrusted(),
