@@ -32,7 +32,7 @@ for size in 16 32 128 256 512; do
 done
 /usr/bin/iconutil -c icns "$icons" -o "$resources/Skydive.icns"
 bash mac/compiler.sh \
-  -framework AppKit -framework WebKit -framework Vision mac/main.swift mac/Dictation.swift mac/LiveScreen.swift mac/Guide.swift mac/VoiceStream.swift mac/Pointer.swift mac/LocalGrounding.swift -o "$app/Contents/MacOS/SkydiveLocal"
+  -framework AppKit -framework WebKit -framework Vision mac/main.swift mac/Dictation.swift mac/LiveScreen.swift mac/Guide.swift mac/VoiceStream.swift mac/Pointer.swift mac/LocalGrounding.swift mac/AccessibleGrounding.swift -o "$app/Contents/MacOS/SkydiveLocal"
 /usr/bin/codesign --force --sign - --options runtime --entitlements mac/permissions.plist --timestamp=none "$app"
 /usr/bin/codesign --verify --strict "$app"
 destination="$PWD/build/Skydive Local.app"

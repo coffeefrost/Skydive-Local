@@ -26,6 +26,16 @@ import Foundation
         precondition(G.select(target: "Save As...", candidates: [first], window: window, display: display) == nil)
         precondition(G.select(target: "", candidates: [first], window: window, display: display) == nil)
         precondition(G.select(target: "Save As", candidates: Array(repeating: first, count: 221), window: window, display: display) == nil)
-        print("PASS: 13 bounded AX geometry/uniqueness fixtures")
+        precondition(G.labels(role: "AXButton", subrole: nil, title: "Save", description: nil) == ["Save"])
+        precondition(G.labels(role: "AXSearchField", subrole: nil, title: nil, description: "Search") == ["Search"])
+        precondition(G.labels(role: "AXTextField", subrole: "AXSecureTextField", title: "Password", description: "Secret") == [])
+        precondition(G.labels(role: "AXTextField", subrole: "AXPasswordField", title: "Password", description: "Secret") == [])
+        precondition(G.labels(role: "AXStaticText", subrole: nil, title: "Content", description: nil) == [])
+        precondition(G.labels(role: "AXTextArea", subrole: nil, title: "Content", description: nil) == [])
+        precondition(G.labels(role: "AXWebArea", subrole: nil, title: "Content", description: nil) == [])
+        precondition(G.mayReadLabels(role: "AXButton", subrole: nil))
+        precondition(!G.mayReadLabels(role: "AXTextField", subrole: "AXSecureTextField"))
+        precondition(!G.mayReadLabels(role: "AXWebArea", subrole: nil))
+        print("PASS: 23 AX geometry, uniqueness and label-policy fixtures")
     }
 }

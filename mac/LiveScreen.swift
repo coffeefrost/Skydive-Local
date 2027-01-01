@@ -11,6 +11,28 @@ private struct FrameRecord {
     let sequence: Int
     let signature: [UInt8]
 }
+private struct GroundingMatch {
+    let point: LocalGrounding.Point
+    let source: String
+}
+// A slow AX IPC or native OCR call cannot be force-interrupted safely. This
+// bounded job may finish in the background, but cannot start a second stage
+// after its reservation is cancelled or the original deadline has passed.
+private final class GroundingAttempt {
+    private let lock = NSLock()
+    private let deadline = ProcessInfo.processInfo.systemUptime + 3.5
+    private var cancelled = false
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+    func remaining() -> TimeInterval {
+        lock.lock()
+        defer {lock.unlock()}
+        return cancelled ? 0 : max(0,deadline - ProcessInfo.processInfo.systemUptime)
+    }
+}
 private final class FrameSink: NSObject, SCStreamOutput, SCStreamDelegate {
     static let sampleWidth = 64
     static let sampleHeight = 40
@@ -170,6 +192,7 @@ private final class FrameSink: NSObject, SCStreamOutput, SCStreamDelegate {
     }
     private var pendingSnapshot: PendingSnapshot?
     private var groundingJob: UUID?
+    private var groundingAttempt: GroundingAttempt?
     private let groundingQueue = DispatchQueue(label:"local.skydive.grounding",qos:.userInitiated)
     private var watchdog: Timer?
     private var lastPoll = ProcessInfo.processInfo.systemUptime
@@ -183,6 +206,7 @@ private final class FrameSink: NSObject, SCStreamOutput, SCStreamDelegate {
 
     func cancelPoint() {
         reservation = nil
+        groundingAttempt?.cancel()
         let pending = pendingSnapshot
         pendingSnapshot = nil
         pending?.reply(nil,"Point cancelled. No click was sent.")
@@ -250,47 +274,87 @@ private final class FrameSink: NSObject, SCStreamOutput, SCStreamDelegate {
         reservation = ticket
         result["token"] = ticket.token
 
-        // Optional conservative OCR for exact, unique visible text. It sees only this
-        // authorized JPEG and the target parsed by the native mic handler.
-        // Timeout/ambiguity produces the same token + image for Codex fallback.
+        // First try an exact unique accessibility label, restricted to the
+        // captured foreground app's focused window (never Skydive itself).
+        // OCR then sees only this authorized JPEG and the same native speech
+        // label. Ambiguity or timeout returns the original token + image for
+        // Codex fallback. The outer deadline includes both stages, not each.
         // Only one worker is permitted; slow abandoned work cannot queue up.
         guard groundingJob == nil, image.jpeg.utf8.count <= 4_500_000 else {reply(result,nil);return}
         let job = UUID()
         let ticketID = ticket.token
         let jpeg = image.jpeg
+        let foreground = NSRunningApplication(processIdentifier:front)
+        let canUseAX = front != own && AXIsProcessTrusted() && foreground?.activationPolicy == .regular
+            && foreground?.isHidden == false && foreground?.isTerminated == false
+        let displayID = display.id, displayBounds = display.bounds
+        let attempt = GroundingAttempt()
         groundingJob = job
+        groundingAttempt = attempt
         pendingSnapshot = PendingSnapshot(token:ticketID,label:label,result:result,reply:reply)
         DispatchQueue.main.asyncAfter(deadline:.now()+3.5) { [weak self] in
-            self?.completeSnapshot(ticketID,point:nil)
+            attempt.cancel()
+            self?.completeSnapshot(ticketID,match:nil)
         }
         groundingQueue.async { [weak self] in
-            var point: LocalGrounding.Point?
-            if let data = Data(base64Encoded:String(jpeg.dropFirst("data:image/jpeg;base64,".count))),
-               let source = CGImageSourceCreateWithData(data as CFData,nil),
-               let cgImage = CGImageSourceCreateImageAtIndex(source,0,nil) {
-                point = LocalGrounding.find(target:label,in:cgImage)
+            var match: GroundingMatch?
+            let axBudget = min(0.65,attempt.remaining())
+            if canUseAX, axBudget > 0,
+               let point = AccessibleGrounding.find(target:label,pid:front,displayID:displayID,
+                    displayBounds:displayBounds,maxDuration:axBudget),
+               attempt.remaining() > 0 {
+                match = GroundingMatch(point:point,source:"ax")
             }
-            let detection = point
+            // Do not start a second expensive call for an abandoned/timed out
+            // request. A synchronous Vision call already in progress can only
+            // finish; it cannot move the cursor or delay another fallback.
+            if match == nil, attempt.remaining() >= 0.3,
+               let data = Data(base64Encoded:String(jpeg.dropFirst("data:image/jpeg;base64,".count))),
+               let source = CGImageSourceCreateWithData(data as CFData,nil),
+               let cgImage = CGImageSourceCreateImageAtIndex(source,0,nil),
+               let point = LocalGrounding.find(target:label,in:cgImage),
+               attempt.remaining() > 0 {
+                match = GroundingMatch(point:point,source:"ocr")
+            }
+            let detection = match
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.groundingJob == job else {return}
                 self.groundingJob = nil
-                self.completeSnapshot(ticketID,point:detection)
+                self.groundingAttempt = nil
+                self.completeSnapshot(ticketID,match:detection)
             }
         }
     }
 
-    private func completeSnapshot(_ token: String, point: LocalGrounding.Point?) {
+    private func completeSnapshot(_ token: String, match: GroundingMatch?) {
         guard let pending = pendingSnapshot, pending.token == token else {return}
         pendingSnapshot = nil
-        guard reservation?.token == token, running, display == Display(),
-              CGPreflightScreenCaptureAccess() else {
+        guard let ticket = reservation, ticket.token == token, running,
+              ticket.captureID == session, ticket.display == Display(),
+              CGPreflightScreenCaptureAccess(),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == ticket.frontPID else {
             reservation = nil
             pending.reply(nil,"The screen changed. Repeat your point request.");return
         }
         var result = pending.result
-        if let point {
-            reservation?.localPoint = point
-            result["localPoint"] = ["x":point.x,"y":point.y,"label":pending.label]
+        if let match {
+            let point = match.point
+            let x = CGFloat(point.x), y = CGFloat(point.y)
+            let bounds = ticket.display.bounds
+            let location = CGPoint(x:bounds.minX + max(1,min(bounds.width-2,x*bounds.width)),
+                                   y:bounds.minY + max(1,min(bounds.height-2,y*bounds.height)))
+            // Both local resolvers must agree with the same reserved screen,
+            // current visible target, and current desktop fingerprint, before
+            // publishing a local hint. consumePoint repeats these checks.
+            if point.x.isFinite, point.y.isFinite, (0...1).contains(point.x), (0...1).contains(point.y),
+               let recent = frames?.current(),
+               unchanged(ticket.frame.signature,recent.signature,at:x,y),
+               let same = visibleTarget(location,ticket.surfaces),
+               visibleTarget(location,visibleSurfaces()) == same,
+               match.source != "ax" || same.pid == ticket.frontPID {
+                reservation?.localPoint = point
+                result["localPoint"] = ["x":point.x,"y":point.y,"label":pending.label,"source":match.source]
+            }
         }
         pending.reply(result,nil)
     }

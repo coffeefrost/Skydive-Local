@@ -59,15 +59,26 @@ enum AccessibleGrounding {
         return normalized(match.bounds, window: window, display: display)
     }
 
-#if canImport(ApplicationServices) && canImport(CoreGraphics)
     private static let maxNodes = 220
     private static let maxDepth = 18
     private static let targetRoles: Set<String> = [
         "AXButton", "AXCheckBox", "AXRadioButton", "AXLink", "AXMenuButton",
         "AXPopUpButton", "AXComboBox", "AXTextField", "AXSearchField",
-        "AXTab", "AXDisclosureTriangle", "AXSwitch", "AXStaticText"
+        "AXTab", "AXDisclosureTriangle", "AXSwitch"
     ]
 
+    /// No arbitrary AXValue text, not even static text. OCR is the
+    /// fallback for visible document labels and unlabeled controls.
+    static func mayReadLabels(role: String, subrole: String?) -> Bool {
+        targetRoles.contains(role) && subrole != "AXSecureTextField" && subrole != "AXPasswordField"
+    }
+
+    static func labels(role: String, subrole: String?, title: String?, description: String?) -> [String] {
+        guard mayReadLabels(role: role, subrole: subrole) else { return [] }
+        return [title, description].compactMap { $0 }
+    }
+
+#if canImport(ApplicationServices) && canImport(CoreGraphics)
     private final class Budget {
         private let deadline: TimeInterval
         private var failed = false
@@ -96,29 +107,80 @@ enum AccessibleGrounding {
         return value
     }
 
+    /// One bounded IPC for metadata instead of four individual calls. With
+    /// zero options, per-attribute errors are AXValue(.axError) placeholders.
+    /// Only unsupported/no-value may be ignored; any timeout or invalid
+    /// element invalidates the search instead of overlooking a duplicate.
+    private static func attributes(_ element: AXUIElement, _ names: [String],
+                                   budget: Budget) -> [String: CFTypeRef]? {
+        guard budget.prepare(element) else { return nil }
+        var raw: CFArray?
+        let status = AXUIElementCopyMultipleAttributeValues(
+            element, names as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &raw)
+        guard status == .success, let values = raw as? [Any], values.count == names.count else {
+            budget.fail(); return nil
+        }
+        var result: [String: CFTypeRef] = [:]
+        for (name, item) in zip(names, values) {
+            let value = item as CFTypeRef
+            if CFGetTypeID(value) == AXValueGetTypeID() {
+                let ax = value as! AXValue
+                if AXValueGetType(ax) == .axError {
+                    var code = AXError.success
+                    guard AXValueGetValue(ax, .axError, &code),
+                          code == .attributeUnsupported || code == .noValue else {
+                        budget.fail(); return nil
+                    }
+                    continue
+                }
+            }
+            if item is NSNull { continue }
+            result[name] = value
+        }
+        guard budget.live else { return nil }
+        return result
+    }
+
+    /// Check role/subrole first, so secure fields and document containers do
+    /// not even have title/description queried. A role timeout is not missing
+    /// metadata; it aborts the lookup via the shared budget failure flag.
+    private static func accessibleLabels(_ element: AXUIElement, budget: Budget) -> [String]? {
+        let roleName = kAXRoleAttribute as String, subroleName = kAXSubroleAttribute as String
+        let titleName = kAXTitleAttribute as String, descriptionName = kAXDescriptionAttribute as String
+        guard let roleFields = attributes(element, [roleName, subroleName], budget: budget),
+              let role = roleFields[roleName] as? String else { return nil }
+        let subrole = roleFields[subroleName] as? String
+        guard mayReadLabels(role: role, subrole: subrole) else { return [] }
+        guard let fields = attributes(element, [titleName, descriptionName], budget: budget) else { return nil }
+        return labels(role: role, subrole: subrole, title: fields[titleName] as? String,
+                      description: fields[descriptionName] as? String)
+    }
+
     private static func elementValue(_ value: CFTypeRef?) -> AXUIElement? {
         guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return (value as! AXUIElement)
     }
 
     private static func frame(_ element: AXUIElement, budget: Budget) -> CGRect? {
-        guard let rawPosition = attribute(element, kAXPositionAttribute as String, budget: budget),
-              let rawSize = attribute(element, kAXSizeAttribute as String, budget: budget),
+        let position = kAXPositionAttribute as String, size = kAXSizeAttribute as String
+        guard let fields = attributes(element, [position, size], budget: budget),
+              let rawPosition = fields[position], let rawSize = fields[size],
               CFGetTypeID(rawPosition) == AXValueGetTypeID(),
               CFGetTypeID(rawSize) == AXValueGetTypeID() else { return nil }
         let p = rawPosition as! AXValue, s = rawSize as! AXValue
         var point = CGPoint.zero
-        var size = CGSize.zero
+        var extent = CGSize.zero
         guard AXValueGetType(p) == .cgPoint, AXValueGetType(s) == .cgSize,
-              AXValueGetValue(p, .cgPoint, &point), AXValueGetValue(s, .cgSize, &size) else { return nil }
-        let rect = CGRect(origin: point, size: size)
+              AXValueGetValue(p, .cgPoint, &point), AXValueGetValue(s, .cgSize, &extent) else { return nil }
+        let rect = CGRect(origin: point, size: extent)
         return valid(rect) ? rect : nil
     }
 
     private static func children(_ element: AXUIElement, budget: Budget) -> [AXUIElement]? {
-        // Prefer ordinary children; prefer visible children only when ordinary
-        // children are not exposed. Never trust an incomplete capped traversal.
-        for name in [kAXChildrenAttribute as String, kAXVisibleChildrenAttribute as String] {
+        // Prefer the application's explicit visible-child view. Large web
+        // areas/scroll lists otherwise exhaust the budget on offscreen nodes.
+        // Never trust a capped/incomplete returned list.
+        for name in [kAXVisibleChildrenAttribute as String, kAXChildrenAttribute as String] {
             guard budget.prepare(element) else { return nil }
             var count: CFIndex = 0
             let status = AXUIElementGetAttributeValueCount(element, name as CFString, &count)
@@ -134,21 +196,35 @@ enum AccessibleGrounding {
         return []
     }
 
-    private static func focusedPID(_ system: AXUIElement, budget: Budget) -> pid_t? {
-        // System-wide AX timeout would globally affect other calls; leave
-        // its settings intact. The caller has an independent worker timeout.
-        guard budget.live else { return nil }
-        var raw: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(system, kAXFocusedApplicationAttribute as CFString, &raw) == .success,
-              let app = elementValue(raw) else { return nil }
-        var pid: pid_t = 0
-        guard AXUIElementGetPid(app, &pid) == .success, pid > 0 else { return nil }
-        return pid
+    private static func frontmost(_ app: AXUIElement, budget: Budget) -> Bool {
+        // App-scoped, timed AX attribute only. A system-wide AX object would
+        // need global timeout settings and could block unrelated AX work.
+        return (attribute(app, kAXFrontmostAttribute as String, budget: budget) as? Bool) == true
+            && budget.live
     }
 
-    /// Exact actionable label in the front focused window only. Query no
-    /// AXValue of input/password fields. Do not read files or logs.
-    /// Static text value is the accessible visible label; queried locally.
+    private static func visibleWindow(_ point: CGPoint, pid: pid_t) -> CGWindowID? {
+        // App-scoped AX hit-testing alone may ignore an overlapping foreign
+        // window. Resolve the first actual on-screen window at this point.
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                        kCGNullWindowID) as? [[String: Any]] else { return nil }
+        for item in windows {
+            guard ((item[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0 else { continue }
+            guard let raw = item[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: raw as CFDictionary),
+                  [bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height].allSatisfy({ $0.isFinite })
+            else { return nil }
+            guard bounds.contains(point) else { continue }
+            guard item[kCGWindowOwnerPID as String] as? pid_t == pid,
+                  item[kCGWindowLayer as String] as? Int == 0,
+                  let id = item[kCGWindowNumber as String] as? CGWindowID else { return nil }
+            return id
+        }
+        return nil
+    }
+
+    /// Exact actionable label in the front focused window only. No AXValue
+    /// read, even for static text or inputs. Unlabeled text uses OCR fallback.
     static func find(target: String, pid: pid_t, displayID: CGDirectDisplayID,
                      displayBounds: CGRect, maxDuration: TimeInterval = 0.65) -> LocalGrounding.Point? {
         guard let expected = canonical(target), pid > 0,
@@ -157,10 +233,8 @@ enum AccessibleGrounding {
               valid(displayBounds), CGMainDisplayID() == displayID,
               CGDisplayBounds(displayID) == displayBounds, AXIsProcessTrusted() else { return nil }
         let budget = Budget(duration: maxDuration)
-        let system = AXUIElementCreateSystemWide()
-        guard focusedPID(system, budget: budget) == pid else { return nil }
         let app = AXUIElementCreateApplication(pid)
-        guard let window = elementValue(attribute(app, kAXFocusedWindowAttribute as String, budget: budget)),
+        guard frontmost(app, budget: budget), let window = elementValue(attribute(app, kAXFocusedWindowAttribute as String, budget: budget)),
               let initialWindow = frame(window, budget: budget), initialWindow.intersects(displayBounds),
               (attribute(window, kAXMinimizedAttribute as String, budget: budget) as? Bool) != true else { return nil }
 
@@ -173,13 +247,9 @@ enum AccessibleGrounding {
             guard seen.count < maxNodes else { return nil }
             seen.append(element)
 
-            guard let role = attribute(element, kAXRoleAttribute as String, budget: budget) as? String else { return nil }
-            if targetRoles.contains(role) {
-                var labels = [String]()
-                if let name = attribute(element, kAXTitleAttribute as String, budget: budget) as? String { labels.append(name) }
-                if let name = attribute(element, kAXDescriptionAttribute as String, budget: budget) as? String { labels.append(name) }
-                if role == "AXStaticText", let value = attribute(element, kAXValueAttribute as String, budget: budget) as? String { labels.append(value) }
-                if labels.contains(where: { canonical($0) == expected }) {
+            guard let names = accessibleLabels(element, budget: budget) else { return nil }
+            if !names.isEmpty {
+                if names.contains(where: { canonical($0) == expected }) {
                     // Geometry unavailable is unknown, not proof of invisibility.
                     guard let bounds = frame(element, budget: budget) else { return nil }
                     if bounds.intersects(initialWindow) && bounds.intersects(displayBounds) {
@@ -199,8 +269,10 @@ enum AccessibleGrounding {
               let point = normalized(targetBounds, window: initialWindow, display: displayBounds) else { return nil }
         // Hit-test the actual visible center using AX. A descendant of the
         // candidate is acceptable, but another UI element/window is not.
+        let center = CGPoint(x: targetBounds.midX, y: targetBounds.midY)
+        guard let windowID = visibleWindow(center, pid: pid), budget.prepare(app) else { return nil }
         var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(system, Float(targetBounds.midX), Float(targetBounds.midY), &hit) == .success,
+        guard AXUIElementCopyElementAtPosition(app, Float(center.x), Float(center.y), &hit) == .success,
               var current = hit, budget.live else { return nil }
         var belongs = false
         for _ in 0..<8 {
@@ -209,12 +281,14 @@ enum AccessibleGrounding {
                   !CFEqual(current, parent) else { break }
             current = parent
         }
-        guard belongs, budget.live, focusedPID(system, budget: budget) == pid,
+        guard belongs, budget.live, frontmost(app, budget: budget),
               let currentWindow = elementValue(attribute(app, kAXFocusedWindowAttribute as String, budget: budget)),
               CFEqual(currentWindow, window), frame(currentWindow, budget: budget) == initialWindow,
               frame(targetElement, budget: budget) == targetBounds,
+              let currentLabels = accessibleLabels(targetElement, budget: budget),
+              currentLabels.contains(where: { canonical($0) == expected }),
               CGMainDisplayID() == displayID, CGDisplayBounds(displayID) == displayBounds,
-              budget.live else { return nil }
+              visibleWindow(center, pid: pid) == windowID, budget.live else { return nil }
         return point
     }
 #endif
