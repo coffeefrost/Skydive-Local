@@ -12,7 +12,7 @@
 
 > An independent community project. Not affiliated with OpenAI, Apple, or the official Skydive product. This is a source preview, not a notarized distribution or a claim of feature parity.
 
-> **New development preview:** [Visual Assist](https://github.com/coffeefrost/Skydive-Local/tree/visual-assist-preview) introduces one-button voice/screen sessions, grid-free spoken pointing and local OCR before Codex fallback. Cloud tests and Intel Mac native compilation have passed; live screen/microphone/cursor accuracy still needs supervised testing. [Experimental AX grounding](https://github.com/coffeefrost/Skydive-Local/tree/ax-grounding-research) is available separately and is not enabled.
+> **New development preview:** [Visual Assist](https://github.com/coffeefrost/Skydive-Local/tree/visual-assist-preview) introduces one-button voice/screen sessions, grid-free spoken pointing and local OCR before Codex fallback. Cloud tests and Intel Mac native compilation have passed; live screen/microphone/cursor accuracy still needs supervised testing. [Experimental AX grounding](https://github.com/coffeefrost/Skydive-Local/tree/ax-grounding-research) is available separately and is not enabled. **[Next candidate](https://github.com/coffeefrost/Skydive-Local/tree/ax-visual-assist-next):** an accessibility-first offline point path with separate bounded recognition workers, 83 automated tests and a verified Intel native compile. Still awaiting supervised live control testing.
 
 ## Experience
 
