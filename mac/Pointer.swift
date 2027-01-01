@@ -34,7 +34,24 @@ private final class VoiceGrid: NSView {
     private var columns=8,rows=6
     private var depth=0
     private var requested=false
+    private struct VisualMovement {
+        let id = UUID()
+        let start: CGPoint
+        let goal: CGPoint
+        let bounds: CGRect
+        let validate: () -> Bool
+        let reply: (Any?,String?) -> Void
+        var expected: CGPoint
+        var step = 0
+    }
+    private var visualMovement: VisualMovement?
+    func cancelVisual() {
+        let old = visualMovement
+        visualMovement = nil
+        old?.reply(nil,"Point cancelled. No click was sent.")
+    }
     func clear(){
+        cancelVisual()
         panel?.orderOut(nil)
         panel=nil
         area = .zero
@@ -74,12 +91,69 @@ private final class VoiceGrid: NSView {
         let w=area.width/CGFloat(columns),h=area.height/CGFloat(rows)
         return CGRect(x:area.minX+CGFloat((n-1)%columns)*w,y:area.minY+CGFloat((n-1)/columns)*h,width:w,height:h)
     }
-    private func move(_ p:CGPoint){
-        CGWarpMouseCursorPosition(p)
-        CGAssociateMouseAndMouseCursorPosition(1)
-        let event=CGEvent(mouseEventSource:nil,mouseType:.mouseMoved,mouseCursorPosition:p,mouseButton:.left)
-        event?.flags=[]
-        event?.post(tap:.cghidEventTap)
+    @discardableResult private func move(_ p:CGPoint) -> Bool {
+        guard CGWarpMouseCursorPosition(p) == .success,
+              let event=CGEvent(mouseEventSource:nil,mouseType:.mouseMoved,mouseCursorPosition:p,mouseButton:.left) else {return false}
+        _ = CGAssociateMouseAndMouseCursorPosition(1)
+        event.flags=[]
+        event.post(tap:.cghidEventTap)
+        return true
+    }
+    private func buttonsHeld() -> Bool {
+        CGEventSource.buttonState(.combinedSessionState,button:.left)
+            || CGEventSource.buttonState(.combinedSessionState,button:.right)
+            || CGEventSource.buttonState(.combinedSessionState,button:.center)
+    }
+    // Only authorized native visual reservations enter this method. No clicks,
+    // drags, keyboard events, activation changes or grid overlays are created.
+    func visualPoint(_ point: CGPoint, bounds: CGRect, validate: @escaping () -> Bool,
+                     reply: @escaping (Any?,String?) -> Void) {
+        clear()
+        guard hasAccess(false), validate(),
+              bounds.width > 4, bounds.height > 4, bounds.contains(point),
+              let start = CGEvent(source:nil)?.location, bounds.contains(start),
+              !buttonsHeld() else {
+            reply(nil,"The display or target changed, or the mouse is busy. Try the point request again.");return
+        }
+        visualMovement = VisualMovement(start:start,goal:point,bounds:bounds,validate:validate,reply:reply,expected:start)
+        if let id = visualMovement?.id {advance(id)}
+    }
+    private func advance(_ id: UUID) {
+        guard var movement = visualMovement, movement.id == id else {return}
+        guard movement.validate(), !buttonsHeld(),
+              let actual = CGEvent(source:nil)?.location,
+              hypot(actual.x-movement.expected.x,actual.y-movement.expected.y) <= 8 else {
+            cancelVisual();return
+        }
+        // Small, time-bounded smoothstep animation. First recheck all gates;
+        // manual pointer input or a changed window interrupts immediately.
+        movement.step += 1
+        let t = CGFloat(movement.step)/12
+        let eased = t*t*(3-2*t)
+        let next = CGPoint(x:movement.start.x+(movement.goal.x-movement.start.x)*eased,
+                           y:movement.start.y+(movement.goal.y-movement.start.y)*eased)
+        guard movement.bounds.contains(next), move(next) else {cancelVisual();return}
+        movement.expected = next
+        visualMovement = movement
+        let finished = movement.step >= 12
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.015) { [weak self] in
+            guard let self else {return}
+            if finished {
+                self.finishVisual(id)
+            } else {
+                self.advance(id)
+            }
+        }
+    }
+    private func finishVisual(_ id: UUID) {
+        guard let movement = visualMovement, movement.id == id else {return}
+        guard movement.validate(), !buttonsHeld(),
+              let actual = CGEvent(source:nil)?.location,
+              hypot(actual.x-movement.goal.x,actual.y-movement.goal.y) <= 8 else {
+            cancelVisual();return
+        }
+        visualMovement = nil
+        movement.reply(["message":"Moved to the requested location. No click was sent."],nil)
     }
     private func attr(_ item:AXUIElement,_ key:String)->CFTypeRef?{
         var value:CFTypeRef?
@@ -104,6 +178,8 @@ private final class VoiceGrid: NSView {
     }
     func handle(_ body:[String:Any],reply:(Any?,String?)->Void) {
         let kind=body["kind"] as? String ?? ""
+        cancelVisual()
+        if kind == "point" {reply(nil,"Use a fresh visual point request, not bare coordinates.");return}
         let bounds=CGDisplayBounds(CGMainDisplayID())
         func result(_ message:String){reply(["message":message],nil)}
         if kind=="hideGrid" {clear();result("Grid hidden.");return}
@@ -119,18 +195,15 @@ private final class VoiceGrid: NSView {
         }
         guard hasAccess(true) else {reply(nil,"Allow Skydive Local in System Settings → Privacy & Security → Accessibility for cursor control.");return}
         switch kind {
-        case "move","center","point":
+        case "move","center":
             if kind=="center"{point=CGPoint(x:bounds.midX,y:bounds.midY)}
-            if kind=="point" {
-                guard let x=body["x"] as? Double,let y=body["y"] as? Double,
-                      (0...1).contains(x),(0...1).contains(y) else {reply(nil,"No clear target.");return}
-                point=CGPoint(x:bounds.width*x,y:bounds.height*y)
-            }
             let dx=CGFloat(max(-2000,min(2000,body["dx"] as? Int ?? 0)))
             let dy=CGFloat(max(-2000,min(2000,body["dy"] as? Int ?? 0)))
-            point.x=max(1,min(bounds.maxX-2,point.x+dx))
-            point.y=max(1,min(bounds.maxY-2,point.y+dy))
-            clear();move(point);result("Moved to \(Int(point.x)), \(Int(point.y)).")
+            point.x=max(bounds.minX+1,min(bounds.maxX-2,point.x+dx))
+            point.y=max(bounds.minY+1,min(bounds.maxY-2,point.y+dy))
+            clear()
+            guard move(point) else {reply(nil,"Could not move the cursor.");return}
+            result("Moved to \(Int(point.x)), \(Int(point.y)).")
         case "click","double","right":
             if panel != nil && body["cell"] == nil {reply(nil,"Say click and the grid number or hide grid.");return}
             clear()

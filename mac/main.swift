@@ -12,11 +12,54 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     private let pointer = Pointer()
     private var screenActive=false
     private var voiceID=""
+    private var pointArm: (at: TimeInterval, label: String)?
     private func updateButton() {
         if screenActive || voice.running {showStop()} else {hideStop()}
     }
+    private func clearPoint() {
+        pointArm = nil
+        live.cancelPoint()
+        pointer.cancelVisual()
+    }
+    // Independent native check: page JS cannot arm cursor motion simply by
+    // calling a bridge method. Require a finalized phrase from the live mic.
+    // Mirror server/point-intent.mjs; keep this intentionally point-only.
+    private func spokenPointLabel(_ raw: String) -> String? {
+        guard (3...512).contains(raw.utf16.count),
+              raw.range(of:#"[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]"#,options:.regularExpression) == nil else {return nil}
+        let options: String.CompareOptions = [.regularExpression,.caseInsensitive]
+        let request = raw.trimmingCharacters(in:.whitespacesAndNewlines)
+            .replacingOccurrences(of:#"^(?:hey\s+)?sky\s*dive(?:\s*[,!:])?\s+"#,with:"",options:options)
+            .replacingOccurrences(of:#"^(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?"#,with:"",options:options)
+            .replacingOccurrences(of:#"[.!?]+$"#,with:"",options:options)
+            .replacingOccurrences(of:#"\s+please$"#,with:"",options:options)
+            .trimmingCharacters(in:.whitespacesAndNewlines)
+        let forms = [
+            #"^point\s+(?:at|to)\s+(.+)$"#,
+            #"^move\s+(?:(?:the|my)\s+)?(?:cursor|mouse|pointer)\s+(?:to|over|onto)\s+(.+)$"#,
+            #"^put\s+(?:(?:the|my)\s+)?(?:cursor|mouse|pointer)\s+(?:on|over|onto)\s+(.+)$"#,
+            #"^hover\s+(?:over|on)\s+(.+)$"#,
+            #"^show\s+me\s+where\s+(.+)\s+(?:is|are)$"#
+        ]
+        for form in forms {
+            guard let expression = try? NSRegularExpression(pattern:form,options:.caseInsensitive),
+                  let match = expression.firstMatch(in:request,range:NSRange(request.startIndex...,in:request)),
+                  let range = Range(match.range(at:1),in:request) else {continue}
+            let target = String(request[range])
+            guard target.range(of:#"[\p{L}\p{N}]"#,options:.regularExpression) != nil &&
+                target.range(of:#"[;\u2022]|\b(?:and then|then)\b|\band\s+(?:click|type|scroll|open|delete|submit|send|enter|press)\b"#,options:options) == nil else {return nil}
+            return target
+        }
+        return nil
+    }
     private func voiceEvent(_ detail:[String:String]){
-        if detail["event"]=="ended"{pointer.clear();updateButton()}
+        if detail["event"] == "phrase" {
+            clearPoint()
+            if screenActive && live.running, let label = spokenPointLabel(detail["text"] ?? "") {
+                pointArm = (ProcessInfo.processInfo.systemUptime,label)
+            }
+        }
+        if detail["event"] == "ended" {clearPoint();pointer.clear();updateButton()}
         var payload=detail
         payload["session"]=voiceID
         browser?.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('sky-voice',{detail:payload}))",arguments:["payload":payload],in:nil,in:.page,completionHandler:nil)
@@ -34,35 +77,70 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         }
         switch op {
         case "voiceStart":
-            guard !voice.running, let id=body["session"] as? String, !id.isEmpty else {replyHandler(nil,"Already listening.");return}
+            guard !voice.running, let id=body["session"] as? String, !id.isEmpty, id.count <= 128 else {replyHandler(nil,"Already listening or invalid session.");return}
+            clearPoint()
             voiceID=id
             voice.emit={ [weak self] detail in self?.voiceEvent(detail) }
             voice.begin { [weak self] value,error in
                 self?.updateButton()
-                replyHandler(value,error)
+                if error == nil, var state = value as? [String:Any] {
+                    state["access"] = self?.pointer.hasAccess(false) ?? false
+                    replyHandler(state,nil)
+                } else {
+                    replyHandler(value,error)
+                }
             }
         case "voiceStop":
-            voice.end();pointer.clear();updateButton()
+            clearPoint();voice.end();pointer.clear();updateButton()
             replyHandler(["ok":true],nil)
         case "voiceSay","voiceQuiet","voicePointer":
             guard voice.running,body["session"] as? String==voiceID else {replyHandler(nil,"Voice stopped.");return}
-            if op=="voicePointer" {pointer.handle(body,reply:replyHandler);return}
+            if op=="voicePointer" {clearPoint();pointer.handle(body,reply:replyHandler);return}
             if op=="voiceSay" {voice.say(body["text"] as? String ?? "")} else {voice.quiet()}
             replyHandler(["ok":true],nil)
         case "accessibility":
             replyHandler(["ready":pointer.hasAccess(true)],nil)
         case "liveStart","liveStop","liveFrame":
+            if op != "liveFrame" {clearPoint()}
             if op == "liveStop" {screenActive=false;updateButton()}
             live.handle(body) { [weak self] value,error in
-                if op == "liveStart", error == nil {self?.screenActive=true;self?.updateButton()}
-                if error != nil {self?.screenActive=false; self?.updateButton()}
+                if let self {
+                    self.screenActive = self.live.running
+                    self.updateButton()
+                }
                 replyHandler(value,error)
             }
+        case "liveSnapshot","livePointTarget":
+            guard screenActive, live.running, voice.running, body["session"] as? String == voiceID else {
+                replyHandler(nil,"Live voice or screen sharing stopped.");return
+            }
+            let label = pointArm.flatMap { ProcessInfo.processInfo.systemUptime - $0.at <= 15 ? $0.label : nil }
+            pointArm = nil
+            live.snapshot(voiceID:voiceID,pointLabel:label,reply:replyHandler)
+        case "livePoint":
+            guard screenActive, live.running, voice.running, body["session"] as? String == voiceID else {
+                clearPoint();replyHandler(nil,"Live voice or screen sharing stopped.");return
+            }
+            guard pointer.hasAccess(false) else {
+                clearPoint();replyHandler(nil,"Enable mouse control for Skydive Local in System Settings → Privacy & Security → Accessibility, then repeat your point request.");return
+            }
+            guard let target = live.consumePoint(body,voiceID:voiceID) else {
+                clearPoint();replyHandler(nil,"The target changed, is covered by a window, or expired. Say your point request again.");return
+            }
+            let expectedVoice = voiceID
+            pointer.visualPoint(target.point,bounds:target.bounds,validate:{ [weak self] in
+                guard let self, self.voice.running, self.voiceID == expectedVoice, self.screenActive else {return false}
+                return self.live.pointStillValid(target)
+            },reply:replyHandler)
+        case "livePointCancel":
+            clearPoint()
+            replyHandler(["ok":true],nil)
         case "dictate","endDictation","cancelDictation":dictation.handle(body,reply:replyHandler)
         case "liveTarget":
-            guard screenActive else { replyHandler(nil,"Screen sharing ended.");return }
+            guard screenActive, live.running else { replyHandler(nil,"Screen sharing ended.");return }
             guide.handle(body,reply:replyHandler)
-        case "capture","guide","cancel":guide.handle(body,reply:replyHandler)
+        case "capture","guide","cancel":
+            clearPoint();guide.handle(body,reply:replyHandler)
         case "compact":
             setCompact(body["enabled"] as? Bool ?? false)
             replyHandler(["ok":true],nil)
@@ -96,6 +174,7 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
         }
     }
     @objc private func stopCapture() {
+        clearPoint()
         screenActive=false;voice.end();pointer.clear()
         live.stop()
         hideStop()
@@ -115,6 +194,13 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     private var browser: WKWebView!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        live.onEnded = { [weak self] reason in
+            guard let self else {return}
+            self.screenActive = false
+            self.clearPoint()
+            self.updateButton()
+            self.browser?.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('sky-screen-ended',{detail:reason}))",arguments:["reason":reason],in:nil,in:.page,completionHandler:nil)
+        }
         installMenus()
         let frame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1170, height: 820)
         let style: NSWindow.StyleMask = [.titled, .closable, .resizable, .miniaturizable]
@@ -288,6 +374,7 @@ final class Launcher: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKU
     }
 
     private func stopServer() {
+        clearPoint()
         screenActive=false;voice.end();pointer.clear()
         live.stop()
         stopping = true

@@ -2,7 +2,7 @@
 # Run after the Vite production build. Builds for the current Mac's architecture.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-for input in dist/index.html dist/pwa-512x512.png server/{main,mac,assistant}.mjs; do
+for input in dist/index.html dist/pwa-512x512.png server/{main,mac,assistant,point-intent}.mjs; do
   if [[ ! -f "$input" ]]; then
     echo "Missing $input. Check the source files and run npm run build first." >&2
     exit 1
@@ -19,7 +19,7 @@ mkdir -p "$icons" "$resources/server" "$app/Contents/MacOS"
 export COPYFILE_DISABLE=1
 bash mac/voice/build.sh "$app/Contents"
 cp mac/Info.plist "$app/Contents/"
-cp server/{main,mac,assistant}.mjs "$resources/server/"
+cp server/{main,mac,assistant,point-intent}.mjs "$resources/server/"
 /usr/bin/ditto --norsrc --noextattr dist "$resources/dist"
 for size in 16 32 128 256 512; do
   for scale in 1 2; do
@@ -32,7 +32,7 @@ for size in 16 32 128 256 512; do
 done
 /usr/bin/iconutil -c icns "$icons" -o "$resources/Skydive.icns"
 bash mac/compiler.sh \
-  -framework AppKit -framework WebKit mac/main.swift mac/Dictation.swift mac/LiveScreen.swift mac/Guide.swift mac/VoiceStream.swift mac/Pointer.swift -o "$app/Contents/MacOS/SkydiveLocal"
+  -framework AppKit -framework WebKit -framework Vision mac/main.swift mac/Dictation.swift mac/LiveScreen.swift mac/Guide.swift mac/VoiceStream.swift mac/Pointer.swift mac/LocalGrounding.swift -o "$app/Contents/MacOS/SkydiveLocal"
 /usr/bin/codesign --force --sign - --options runtime --entitlements mac/permissions.plist --timestamp=none "$app"
 /usr/bin/codesign --verify --strict "$app"
 destination="$PWD/build/Skydive Local.app"

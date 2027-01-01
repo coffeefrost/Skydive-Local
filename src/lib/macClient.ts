@@ -1,7 +1,9 @@
+import {pointIntent} from '../../server/point-intent.mjs';
+export {pointIntent};
 export type Entry = {id:string,label:string,description:string,group:'Apps'|'Folders'|'Notes'};
 export type Connection = {connected:boolean,reason?:string,catalog:Entry[]};
 export type Guide = {kind:'point'|'click'|'scrollUp'|'scrollDown'|'type',label:string,x:number,y:number,text:string};
-export type Answer = {guide?:Guide,answer:string,actions:string[]};
+export type Answer = {guide?:Guide,answer:string,actions:string[],confidence?:'high'|'low'|'none'};
 export type Provider = 'chat'|'local';
 export type History = {role:'user'|'assistant',text:string}[];
 async function fetchLocal<T>(path:string, body?:unknown, signal?:AbortSignal):Promise<T> {
@@ -21,8 +23,15 @@ async function fetchLocal<T>(path:string, body?:unknown, signal?:AbortSignal):Pr
 }
 export const status=()=>fetchLocal<Connection>('status');
 export const run=(id:string,text?:string)=>fetchLocal<{message:string}>('action',{id,text,approved:true});
-export const ask=(prompt:string,signal:AbortSignal,history:History=[],image?:string,mode:'chat'|'plan'='chat')=>
-  fetchLocal<Answer>('ask',{mode,prompt,history,image},signal);
+export async function ask(prompt:string,signal:AbortSignal,history:History=[],image?:string,mode:'chat'|'plan'|'point'='chat',screenConsent=false):Promise<Answer> {
+  if (mode==='point') {
+    if (!screenConsent || history.length!==0 || !image || !pointIntent(prompt))
+      throw new Error('Visual pointing requires Live Assist, one current screen frame and an explicit pointer request without chat history.');
+    if (signal.aborted) throw new Error('Request stopped.');
+    return fetchLocal<Answer>('ask',{mode,prompt,history:[],image,screenConsent:true},signal);
+  }
+  return fetchLocal<Answer>('ask',{mode,prompt,history,image},signal);
+}
 
 export function localReply(prompt:string, catalog:Entry[]):Answer {
   const s=prompt.trim().replace(/[.!?]+$/,'').toLowerCase();

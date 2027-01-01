@@ -2,7 +2,7 @@ import http from 'node:http';
 import {readFile} from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {ask,login} from './assistant.mjs';
+import {ask,login,validatePrompt} from './assistant.mjs';
 import {macCatalog,runMacAction} from './mac.mjs';
 
 const port = 48321;
@@ -56,9 +56,14 @@ export function createServer({getLogin=login,reply=ask,act=runMacAction}={}) {
         if (body.approved!==true || !macCatalog().some(a=>a.id===body.id)) return fail(400,'Choose an available Mac action.');
         try {return json(200,await act(body.id,body.text))} catch(e){return fail(400,e.message)}
       }
+      // Point mode is opt-in for one explicitly requested screen frame. Reject
+      // invalid input before touching provider state even for an injected reply.
+      if (body.mode==='point') {
+        try {validatePrompt(body)} catch(e) {return fail(400,e.message)}
+      }
       if (current) return fail(409,'Another request is in progress. Wait for it to finish or stop it first.');
       const controller=current=new AbortController();
-      const timer=setTimeout(()=>controller.abort(),120000);
+      const timer=setTimeout(()=>controller.abort(),body.mode==='point'?30000:120000);
       res.once('close',()=>controller.abort());
       try {json(200,await reply(body,controller.signal))}
       catch(e) {fail(400,controller.signal.aborted?'Request timed out. Try a shorter question.':e.code?'Could not start the connector. Check the ChatGPT app.':e.message)}

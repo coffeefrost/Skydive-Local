@@ -24,6 +24,7 @@ final class Guide: NSObject {
         let display = CGMainDisplayID()
         let bounds = CGDisplayBounds(CGMainDisplayID())
         let pixels = CGDisplayPixelsWide(CGMainDisplayID())
+        let pixelsHigh = CGDisplayPixelsHigh(CGMainDisplayID())
         let app: NSRunningApplication
         let surfaces: [Surface]
         var name: String { app.localizedName ?? "Mac app" }
@@ -31,7 +32,7 @@ final class Guide: NSObject {
             let age = -date.timeIntervalSinceNow
             return age >= 0 && age < 180 && display == CGMainDisplayID()
                 && bounds == CGDisplayBounds(display) && pixels == CGDisplayPixelsWide(display)
-                && !app.isTerminated && NSWorkspace.shared.frontmostApplication == app
+                && pixelsHigh == CGDisplayPixelsHigh(display) && !app.isTerminated && NSWorkspace.shared.frontmostApplication == app
         }
     }
     private struct Step {
@@ -130,7 +131,7 @@ final class Guide: NSObject {
 
     private func coordinate(_ value: Any?) -> CGFloat? {
         guard let v = value as? NSNumber, CFGetTypeID(v) != CFBooleanGetTypeID(),
-              (0...1).contains(v.doubleValue) else { return nil }
+              v.doubleValue.isFinite, (0...1).contains(v.doubleValue) else { return nil }
         return CGFloat(v.doubleValue)
     }
 
@@ -263,8 +264,9 @@ final class Guide: NSObject {
 
     private func preview(_ s: Step) {
         NSApp.unhideWithoutActivation()
-        guard s.shot.current, !window.isVisible, let screen = NSScreen.screens.first,
-              screen.frame.size == s.shot.bounds.size else { finish(nil,changed); return }
+        guard s.shot.current, !window.isVisible, let screen = NSScreen.screens.first(where:{
+                  ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == s.shot.display
+              }), screen.frame.size == s.shot.bounds.size else { finish(nil,changed); return }
         if s.kind != "point" {
             guard let hit = target(s) else {
                 finish(nil,s.kind == "type"
@@ -275,7 +277,8 @@ final class Guide: NSObject {
             original = hit
         }
         step = s
-        let p = NSPoint(x:s.point.x,y:screen.frame.maxY-s.point.y)
+        let p = NSPoint(x:screen.frame.minX + s.point.x - s.shot.bounds.minX,
+                        y:screen.frame.maxY - (s.point.y - s.shot.bounds.minY))
         let dot = NSPanel(contentRect:NSRect(x:p.x-21,y:p.y-21,width:42,height:42),
                           styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
         dot.ignoresMouseEvents = true

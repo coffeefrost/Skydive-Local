@@ -110,6 +110,29 @@ i.is-online{background:#10a779;box-shadow:0 0 0 4px #daf5ee}
 .live-options button{margin-block:11px}
 .live-options span,.live-hint{font-size:12px;color:var(--muted);line-height:1.55}
 .live-hint{text-align:center;padding:6px}
+.voice-panel{flex:none;background:#f5f9ff;border-bottom:1px solid var(--line);padding:12px 5%;font-size:13px;color:#516681}
+.voice-line{display:flex;align-items:center;gap:10px;color:var(--ink);min-width:0}
+.voice-line>svg{color:#215ee4;flex:none}
+.voice-line strong{font-weight:650;white-space:nowrap}
+.voice-line span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;min-width:0;flex:1}
+.voice-line button{flex:none;padding:6px;color:#516681;border-radius:8px}
+.voice-line button:hover{background:#e8eef8}
+.voice-panel>p{margin-top:5px;line-height:1.35;font-size:12px}
+.voice-panel .sky-link{margin-top:7px;white-space:normal;text-align:left}
+.voice-examples{width:min(90%,680px);margin:0 auto 12px;color:var(--muted);font-size:13px;line-height:1.5}
+.voice-examples strong{color:var(--ink)}
+.voice-examples p{margin-top:4px}
+.assist-on .screen-session:not([hidden]){padding:8px 5%;gap:12px}
+.assist-on .monitor-feed{width:35%;height:clamp(52px,14vh,130px)}
+.assist-on .live-options{max-width:none;font-size:12px}
+.assist-on .guide-label{margin-top:6px}
+@media(max-width:540px){
+ .voice-panel{padding:8px 4%}
+ .voice-line{gap:6px;font-size:12px}
+ .voice-panel>p{font-size:11px}
+ .assist-on .monitor-feed{height:54px;width:31%}
+ .assist-on .screen-session:not([hidden]){padding:6px 4%;gap:8px}
+}
 @media(max-width:1080px){
  .sky-shell{grid-template-columns:188px minmax(0,1fr)}
  .sky-nav{padding-inline:9px}

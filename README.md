@@ -8,7 +8,7 @@
 
 # Skydive Local
 
-**Talk to your Mac, guide your cursor, and ask AI about what you see.** Skydive Local is an experimental, voice-first desktop assistant built to keep local operations local while letting you optionally use your existing ChatGPT sign-in through the Codex CLI.
+**Talk naturally. Point at what you mean. Stay in control.** Skydive Local is an experimental, voice-first desktop assistant built to keep local operations local while letting you optionally use your existing ChatGPT sign-in through the Codex CLI.
 
 > An independent community project. Not affiliated with OpenAI, Apple, or the official Skydive product. This is a source preview, not a notarized distribution or a claim of feature parity.
 
@@ -16,8 +16,9 @@
 
 | Feature | What it does |
 | --- | --- |
+| **Live Assist (preview)** | One start/stop control for local voice and local screen preview. Say “point to the search box” to request screen-aware cursor movement without a grid. |
 | **Live voice** | Continuous English speech recognition via Vosk, with short spoken responses on macOS. |
-| **Cursor control** | Direct spoken movement, clicking, scrolling and a numbered screen grid. Explicitly start a voice session first. |
+| **Cursor control** | Local spoken movement, clicking and scrolling; the optional grid is not required for semantic pointing. AI-guided clicks and typing require review. |
 | **Live screen** | Local main-display preview using ScreenCaptureKit; opt in to send a selected frame with a question. |
 | **ChatGPT mode** | Questions and guided suggestions use the existing local Codex sign-in and its account allowance. |
 | **Local mode** | Simple app, folder and note commands without model requests. |
@@ -31,9 +32,13 @@ flowchart LR
     V --> R{Recognized local command?}
     R -->|Yes| M[Native macOS action]
     R -->|Question| A[Optional ChatGPT via Codex]
-    S[Local screen preview] -->|Explicitly shared frame| A
-    A --> G[Answer / proposed guide]
-    G --> U
+    S[Local screen preview] -->|Explicit visual point| T{Unique local text target?}
+    T -->|Yes| P
+    T -->|No, explicitly requested frame| A
+    A --> G[Answer / grounded point]
+    G -->|Explicit point, valid fresh target| P[Native pointer movement]
+    G -->|Other proposed actions| U
+    P --> U
     M --> U
 ```
 
@@ -59,10 +64,12 @@ The dependency script downloads and verifies the exact Vosk 0.3.44 macOS univers
 
 ### Try it
 
-1. Open the built app. Choose **Local** for commands without model usage.
-2. Select **Live voice** and allow microphone access only if you want to use it.
-3. Try “open Calendar”, “move right”, “show grid”, or “stop listening”.
-4. To ask screen questions, choose **Live screen**, grant Screen Recording if desired, and switch to ChatGPT mode. Sign in to the installed ChatGPT/Codex app separately.
+1. Open the built app and choose **ChatGPT** if you have signed into the local Codex client.
+2. Select **Live Assist**. Grant microphone, Screen Recording and Accessibility permissions only if you intend to use them. If macOS asks for a restart, quit and reopen the app.
+3. Bring a benign app into view and say “point to the search box.” A unique matching visible text label may be located locally, without model usage; otherwise the request can use Codex. The target must be clear and current. Say “stop listening” to stop.
+4. Choose **Local** for deterministic shortcuts without account usage.
+
+This is an experimental, per-request visual control loop. It is not an always-on model video stream or a verified replacement for the official product. Model-backed pointing can be slow and may refuse ambiguous or changing screens.
 
 Click/scroll/text actions require macOS Accessibility permission. Live voice and screen capture do not start at login. See [the user guide](docs/QUICKSTART.md) and [security notes](SECURITY.md) before using them.
 
@@ -70,7 +77,7 @@ Click/scroll/text actions require macOS Accessibility permission. Live voice and
 
 - **Local when possible.** Speech decoding and deterministic commands work on the device. ChatGPT questions are network requests; they are not unlimited or free of account limits.
 - **Visibility and consent.** Start/stop sessions deliberately. Keep sensitive windows out of shared frames.
-- **Human control.** AI-guided interactions are proposed for review; explicit local spoken pointer commands may act immediately. Speech recognition is imperfect, so supervise all cursor actions.
+- **Human control.** Explicit visual pointing can move the cursor without clicking only when the current native session and target are valid. Other AI-guided interactions remain proposed for review; explicit local spoken pointer commands may act immediately. Speech recognition is imperfect, so supervise all cursor actions.
 - **Honest progress.** A successful compile is not evidence of flawless real-world desk control.
 
 ## Repository
@@ -85,14 +92,15 @@ Click/scroll/text actions require macOS Accessibility permission. Live voice and
 
 ## Status and roadmap
 
-The latest local source includes the voice interface and native cursor commands. The Intel Mac build passed static type checking, production bundling, code-signature verification and loopback startup. Recorded-command recognition was tested during development; live microphone, Accessibility interaction and other hardware combinations still need independent verification.
+The previous base version compiled on Intel macOS, passed static type checking and production bundling, and connected to Codex. This preview adds a separate grid-free visual point path and native freshness checks. See [Visual Assist validation](docs/VISUAL-ASSIST-VALIDATION.md) for the acceptance gates. The updated path needs live device testing before claiming real-world parity.
 
 - [x] Standalone native app and loopback service
 - [x] Local voice decoding, cursor commands and interactive guidance code
 - [x] Optional ChatGPT connector and local simulation
 - [ ] Independent microphone and pointer end-to-end tests
 - [ ] Stronger local-service authentication and per-action safeguards
-- [ ] Better speech confidence, target verification and interruption handling
+- [x] Preview of natural semantic pointing with one session control
+- [ ] Live visual grounding accuracy, latency and interruption measurements
 - [ ] Verified multi-architecture builds and notarized distribution
 
 ## Contribute
