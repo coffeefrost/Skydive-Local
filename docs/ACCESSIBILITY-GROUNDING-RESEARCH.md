@@ -19,3 +19,10 @@ The synthetic tests check geometry/uniqueness, not real accessibility behavior:
 bash mac/compiler.sh -framework Vision mac/LocalGrounding.swift mac/AccessibleGrounding.swift mac/tests/AccessibleGroundingTests.swift -o /tmp/skydive-ax-tests
 /tmp/skydive-ax-tests
 ```
+
+## Native fixture result
+
+Compiled on Intel macOS 14 against the native SDK; all 13 synthetic
+geometry and uniqueness cases passed. This verifies compilation and pure
+selection only, not permissions, real application AX traversal, latency
+or interaction. Still not integrated or enabled.
