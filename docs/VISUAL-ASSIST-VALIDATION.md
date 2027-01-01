@@ -93,3 +93,13 @@ local matches, single consented frame fallback, stale or invalid responses,
 stop at async boundaries, and token-specific cancellation. The optional
 Chromium browser harness remains unexecuted; no native screen or microphone
 was started during these checks.
+
+**Final native candidate package:** exact source commit
+`d44efce650013ffd5c8b05eb851aa3d372e34f6c` compiled and linked on Intel macOS.
+The independent-worker native binary and verified production web assets were
+packaged into a separate locally ad-hoc-signed Intel preview application.
+Deep signature verification, ZIP integrity, packaged UI asset checks and a
+mocked loopback status check passed. A safe offline test desk is included.
+No app was installed or launched and no permissions were granted. Real
+voice, screen capture, local accessibility lookup, native concurrent
+latency, and cursor behavior still require supervised validation.
